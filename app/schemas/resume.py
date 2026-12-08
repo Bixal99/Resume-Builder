@@ -433,6 +433,7 @@ class ResumeData(BaseModel):
     # Template settings
     template_id: str = "modern"
     page_size: str = "A4"
+    target_pages: Optional[int] = None
     section_order: list[str] = Field(default_factory=list)
     hidden_sections: list[str] = Field(default_factory=list)
     theme_settings: dict = Field(default_factory=dict)

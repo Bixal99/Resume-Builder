@@ -412,9 +412,4 @@ body {
         min-height: unset !important;
         height: auto !important;
     }
-
-    .resume-section {
-        page-break-inside: avoid;
-        break-inside: avoid;
-    }
 }

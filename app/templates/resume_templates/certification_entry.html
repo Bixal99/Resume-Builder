@@ -1,0 +1,15 @@
+{% set credential_url = (cert.credential_url or cert.url) | format_url %}
+<div class="entry entry-compact">
+    <div class="entry-header">
+        <div class="entry-left">
+            <div class="credential-heading">
+                <h3 class="entry-title">{{ cert.name }}</h3>
+                {% if credential_url %}<a href="{{ credential_url }}" class="entry-link" target="_blank" rel="noopener noreferrer">View credential</a>{% endif %}
+            </div>
+            {% if cert.issuer %}<p class="entry-subtitle">{{ cert.issuer }}</p>{% endif %}
+        </div>
+        {% if cert.date %}
+        <div class="entry-right"><span class="entry-date">{{ cert.date }}</span></div>
+        {% endif %}
+    </div>
+</div>

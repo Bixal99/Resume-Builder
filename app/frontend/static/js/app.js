@@ -361,6 +361,12 @@ document.addEventListener('DOMContentLoaded', () => {
                         // Skills and any array section already placed item-by-item live should NOT be bulk overwritten
                         if (section === 'skills' || streamedSections.has(section)) {
                             ResumeStore.set(section, data);
+                            if (section === 'experience' && typeof PreviewManager !== 'undefined') {
+                                PreviewManager.updateSectionDirectly(section, data);
+                                if (typeof StepperComponent !== 'undefined' && StepperComponent.getCurrentStep()?.id === section) {
+                                    StepperComponent.renderFormStep();
+                                }
+                            }
                             return;
                         }
 

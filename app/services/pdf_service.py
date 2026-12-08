@@ -8,8 +8,8 @@ The service renders resume HTML (from the template service) to a
 professionally formatted PDF with proper page sizing, margins, and fonts.
 """
 
-import asyncio
 import logging
+import math
 from pathlib import Path
 from typing import Optional
 
@@ -19,11 +19,13 @@ from app.services.template_service import template_service
 
 logger = logging.getLogger(__name__)
 
-# Page dimensions in CSS units
+# Physical page dimensions in CSS pixels (96 px per inch).
 PAGE_SIZES = {
-    "A4": {"width": "210mm", "height": "297mm"},
-    "Letter": {"width": "8.5in", "height": "11in"},
+    "A4": (210 * 96 / 25.4, 297 * 96 / 25.4),
+    "Letter": (8.5 * 96, 11 * 96),
 }
+# Matches the top and bottom @page margins in the shared resume template.
+PRINT_VERTICAL_MARGIN_PX = 8 * 96 / 25.4
 
 
 class PDFService:
@@ -59,12 +61,9 @@ class PDFService:
         # Render HTML from template
         html = template_service.render_resume(data, template_id)
 
-        # Determine target pages (defaults to 1 page budget)
-        target_pages = getattr(data, "target_pages", None)
-        if not target_pages and hasattr(data, "theme_settings") and data.theme_settings:
-            target_pages = data.theme_settings.get("target_pages")
-        if not target_pages:
-            target_pages = 1
+        # Older saved resumes keep the page budget in their theme settings.
+        page_budget = data.target_pages or data.theme_settings.get("target_pages")
+        target_pages = 2 if page_budget in (2, "2") else 1
 
         # Generate PDF using configured engine with reciprocal fallback
         engine = settings.pdf_engine.lower()
@@ -198,31 +197,18 @@ class PDFService:
 
                 page = None
                 try:
-                    page = browser.new_page()
-                    # Set HTML content with network idle wait
-                    page.set_content(html, wait_until="networkidle", timeout=30000)
-
-                    # Ensure fonts are ready
-                    try:
-                        page.evaluate("document.fonts.ready")
-                    except Exception as fe:
-                        logger.debug(f"Fonts ready evaluation notice: {fe}")
-
-                    page.wait_for_timeout(500)
-
-                    # Emulate print media so styles and print layout match PDF rendering
-                    try:
-                        page.emulate_media(media="print")
-                    except Exception as me_err:
-                        logger.debug(f"Media emulation notice: {me_err}")
+                    format_size = page_size if page_size in PAGE_SIZES else "A4"
+                    page_width, page_height = PAGE_SIZES[format_size]
+                    page = browser.new_page(viewport={
+                        "width": math.floor(page_width),
+                        "height": math.floor(page_height),
+                    })
+                    page.emulate_media(media="print")
+                    page.set_content(html, wait_until="load", timeout=30000)
 
                     if target_pages == 1:
                         try:
                             page.add_style_tag(content="""
-                                @page {
-                                    size: A4;
-                                    margin: 0 !important;
-                                }
                                 html, body {
                                     width: 100% !important;
                                     margin: 0 !important;
@@ -236,7 +222,7 @@ class PDFService:
                                     max-width: 100% !important;
                                     margin: 0 !important;
                                     box-sizing: border-box !important;
-                                    padding: 6.5mm 9mm !important;
+                                    padding: 0 9mm !important;
                                     background: #ffffff !important;
                                 }
                                 .tag {
@@ -269,9 +255,9 @@ class PDFService:
                         except Exception as st_err:
                             logger.debug(f"Style tag injection notice: {st_err}")
 
-                    format_size = page_size if page_size in ("A4", "Letter") else "A4"
-                    page_height_px = 960 if format_size == "A4" else 910
-                    max_allowed_height = page_height_px * target_pages
+                    page.evaluate("document.fonts.ready")
+                    printable_height = page_height - 2 * PRINT_VERTICAL_MARGIN_PX
+                    max_allowed_height = math.floor(printable_height * target_pages) - 2
 
                     actual_height = page.evaluate("""() => {
                         const el = document.querySelector('.resume-page') || document.body;
@@ -283,20 +269,15 @@ class PDFService:
                         f"target: {target_pages} page(s) ({max_allowed_height}px)"
                     )
 
-                    # Scale down only if content exceeds the 1-page boundary
-                    if actual_height > max_allowed_height:
-                        fitted_scale = (max_allowed_height - 10) / actual_height
-                        calc_scale = max(0.65, min(1.0, round(fitted_scale, 3)))
-                    else:
-                        calc_scale = 1.0
+                    # Fit within the requested page budget where the minimum scale allows.
+                    calc_scale = max(0.65, min(1.0, max_allowed_height / max(1, actual_height)))
 
                     logger.info(f"Using dynamic scale: {calc_scale}")
 
                     pdf_bytes = page.pdf(
                         format=format_size,
                         print_background=True,
-                        prefer_css_page_size=False,
-                        margin={"top": "0", "right": "0", "bottom": "0", "left": "0"},
+                        prefer_css_page_size=True,
                         scale=calc_scale,
                     )
                     return pdf_bytes
@@ -343,8 +324,6 @@ class PDFService:
                     }
                     .resume-section {
                         margin-bottom: 7px !important;
-                        break-inside: auto !important;
-                        page-break-inside: auto !important;
                     }
                     .section-title {
                         margin-bottom: 3px !important;
@@ -353,8 +332,6 @@ class PDFService:
                     }
                     .entry {
                         margin-bottom: 5px !important;
-                        break-inside: avoid !important;
-                        page-break-inside: avoid !important;
                     }
                     .contact-info {
                         display: flex !important;

@@ -6,8 +6,69 @@ const PreviewManager = (() => {
     let iframe = null;
     let zoomSelect = null;
     let updatePreview = null;
-    let updatePageCount = null;
-    let targetPages = 1; // Default target: 1-Page Budget
+    let targetPages = 1;
+
+    function buildPreviewSheets(source, { width, height }) {
+        const sheets = source.ownerDocument.createElement('div');
+        sheets.className = 'preview-sheets';
+        source.replaceWith(sheets);
+
+        function addSheet() {
+            const sheet = source.cloneNode(false);
+            sheet.style.setProperty('width', `${width}px`, 'important');
+            sheet.style.setProperty('min-height', `${height}px`, 'important');
+            sheet.setAttribute('aria-label', `Page ${sheets.childElementCount + 1}`);
+            sheets.append(sheet);
+            return sheet;
+        }
+
+        function sectionItems(section) {
+            const content = section.querySelector(':scope > .section-content');
+            if (content?.childElementCount === 1 && content.firstElementChild.matches('.skills-grid, ul, ol')) {
+                return content.firstElementChild;
+            }
+            return content;
+        }
+
+        let sheet = addSheet();
+        for (const block of source.children) {
+            let fragment = block.cloneNode(true);
+            sheet.append(fragment);
+            if (sheet.offsetHeight <= height + 1) continue;
+
+            let group = sectionItems(fragment);
+            if (!group || group.childElementCount < 2) {
+                if (sheet.childElementCount > 1) {
+                    sheet = addSheet();
+                    sheet.append(fragment);
+                }
+                continue;
+            }
+
+            // Keep a section heading with its first entry and move whole entries between sheets.
+            const items = [...group.children];
+            group.replaceChildren();
+            const sectionShell = fragment.cloneNode(true);
+            for (const item of items) {
+                group.append(item);
+                if (sheet.offsetHeight <= height + 1) continue;
+
+                const hasPreviousItems = group.childElementCount > 1;
+                if (!hasPreviousItems && sheet.childElementCount === 1) continue;
+
+                if (!hasPreviousItems) fragment.remove();
+                sheet = addSheet();
+                fragment = sectionShell.cloneNode(true);
+                if (hasPreviousItems) fragment.querySelector(':scope > .section-title')?.remove();
+                group = sectionItems(fragment);
+                group.append(item);
+                sheet.append(fragment);
+            }
+        }
+
+        if (sheets.childElementCount === 1) addSheet();
+        return sheets;
+    }
 
     function init() {
         iframe = document.getElementById('preview-iframe');
@@ -17,37 +78,55 @@ const PreviewManager = (() => {
         // Target Page Toggle (1P vs 2P)
         const btnTarget1 = document.getElementById('target-1-page');
         const btnTarget2 = document.getElementById('target-2-page');
+        let sourcePage = null;
+        let sheets = null;
+        let contentHeight = null;
+        let isLiveExtractionActive = false;
+
+        function syncPageTarget() {
+            const savedTarget = ResumeStore.get('target_pages') || ResumeStore.get('theme_settings')?.target_pages;
+            targetPages = Number(savedTarget) === 2 ? 2 : 1;
+            btnTarget1?.classList.toggle('active', targetPages === 1);
+            btnTarget2?.classList.toggle('active', targetPages === 2);
+            btnTarget1?.setAttribute('aria-pressed', String(targetPages === 1));
+            btnTarget2?.setAttribute('aria-pressed', String(targetPages === 2));
+        }
+
+        function paperSize() {
+            const size = sourcePage?.dataset.pageSize || ResumeStore.get('page_size');
+            return size === 'Letter' ? { width: 816, height: 1056 } : { width: 794, height: 1123 };
+        }
+
+        function updatePageLayout() {
+            if (!sourcePage) return;
+
+            const doc = sourcePage.ownerDocument;
+            if (sheets) {
+                sheets.replaceWith(sourcePage);
+                sheets = null;
+            }
+            doc.body.classList.remove('preview-paginated');
+            applyZoom();
+            contentHeight = sourcePage.scrollHeight;
+            if (targetPages === 2 && !isLiveExtractionActive) {
+                doc.body.classList.add('preview-paginated');
+                sheets = buildPreviewSheets(sourcePage, paperSize());
+                applyZoom();
+            }
+            checkPageFullness();
+        }
 
         if (btnTarget1 && btnTarget2) {
-            targetPages = ResumeStore.get('target_pages') || (ResumeStore.get('theme_settings')?.target_pages) || 1;
-            if (targetPages === 2) {
-                btnTarget2.classList.add('active');
-                btnTarget1.classList.remove('active');
-            } else {
-                btnTarget1.classList.add('active');
-                btnTarget2.classList.remove('active');
+            syncPageTarget();
+            function selectPageTarget(pages) {
+                ResumeStore.set({
+                    target_pages: pages,
+                    theme_settings: { ...ResumeStore.get('theme_settings'), target_pages: pages },
+                });
+                ResumeStore.save();
             }
-
-            btnTarget1.addEventListener('click', () => {
-                targetPages = 1;
-                btnTarget1.classList.add('active');
-                btnTarget2.classList.remove('active');
-                ResumeStore.set('target_pages', 1);
-                const ts = { ...(ResumeStore.get('theme_settings') || {}), target_pages: 1 };
-                ResumeStore.set('theme_settings', ts);
-                ResumeStore.save();
-                checkPageFullness();
-            });
-            btnTarget2.addEventListener('click', () => {
-                targetPages = 2;
-                btnTarget2.classList.add('active');
-                btnTarget1.classList.remove('active');
-                ResumeStore.set('target_pages', 2);
-                const ts = { ...(ResumeStore.get('theme_settings') || {}), target_pages: 2 };
-                ResumeStore.set('theme_settings', ts);
-                ResumeStore.save();
-                checkPageFullness();
-            });
+            btnTarget1.addEventListener('click', () => selectPageTarget(1));
+            btnTarget2.addEventListener('click', () => selectPageTarget(2));
         }
 
         // Auto-Fit Content Button (Eliminates Page Budgeting Anxiety)
@@ -65,9 +144,8 @@ const PreviewManager = (() => {
                 const pageEl = doc.querySelector('.resume-page') || doc.body;
                 if (!pageEl) return;
 
-                // Standard A4 height is ~1123px (297mm at 96 DPI)
-                const pageHeight = 1123;
-                const actualHeight = pageEl.scrollHeight || pageEl.offsetHeight;
+                const { height: pageHeight } = paperSize();
+                const actualHeight = sheets ? contentHeight : pageEl.scrollHeight;
                 const totalTargetHeight = targetPages * pageHeight;
                 const fullnessPct = Math.round((actualHeight / totalTargetHeight) * 100);
 
@@ -76,7 +154,11 @@ const PreviewManager = (() => {
 
                 indicator.style.display = 'inline-flex';
 
-                if (actualHeight <= totalTargetHeight) {
+                if ((sheets?.childElementCount || 1) > targetPages) {
+                    indicator.className = 'page-fullness-badge overflow';
+                    indicator.textContent = `${sheets.childElementCount} pages in preview`;
+                    indicator.title = 'Click Auto-Fit Content to compress spacing.';
+                } else if (actualHeight <= totalTargetHeight) {
                     indicator.className = 'page-fullness-badge optimal';
                     indicator.textContent = `${targetPages}P Budget: ${fullnessPct}% (Optimal)`;
                     indicator.title = `Your resume fits perfectly within the ${targetPages}-page budget.`;
@@ -94,13 +176,13 @@ const PreviewManager = (() => {
         function autoFitContent() {
             const doc = iframe?.contentDocument || iframe?.contentWindow?.document;
             const pageEl = doc?.querySelector('.resume-page') || doc?.body;
-            const pageHeight = 1123;
-            const actualHeight = pageEl ? (pageEl.scrollHeight || pageEl.offsetHeight) : 1200;
+            const { height: pageHeight } = paperSize();
+            const actualHeight = sheets ? contentHeight : (pageEl?.scrollHeight || pageHeight);
             const totalTargetHeight = targetPages * pageHeight;
 
             const currentTheme = ResumeStore.get('theme_settings') || {};
 
-            if (actualHeight > totalTargetHeight) {
+            if (actualHeight > totalTargetHeight || (sheets?.childElementCount || 1) > targetPages) {
                 // Determine how aggressively to compress
                 const overflowPct = (actualHeight - totalTargetHeight) / totalTargetHeight;
 
@@ -155,16 +237,6 @@ const PreviewManager = (() => {
 
             refresh();
         }
-
-        updatePageCount = debounce(async (data) => {
-            try {
-                const res = await API.getPageCount(data);
-                const pages = res.pages || 1;
-                checkPageFullness();
-            } catch (e) {
-                console.warn('Page count update failed:', e);
-            }
-        }, 1200);
 
         let pendingHighlight = null;
 
@@ -278,20 +350,24 @@ const PreviewManager = (() => {
             }
         }
 
-        let isLiveExtractionActive = false;
-
         function setLiveExtractionActive(active) {
             isLiveExtractionActive = !!active;
+            if (isLiveExtractionActive && sheets) updatePageLayout();
         }
 
+        let previewRequest = 0;
         async function forceUpdatePreview() {
+            const request = ++previewRequest;
             try {
                 const data = ResumeStore.getResumeData();
                 const html = await API.getPreview(data);
+                if (request !== previewRequest || isLiveExtractionActive) return;
                 const doc = iframe.contentDocument || iframe.contentWindow.document;
                 doc.open();
                 doc.write(html);
                 doc.close();
+                sourcePage = doc.querySelector('.resume-page');
+                sheets = null;
 
                 try {
                     if (doc.documentElement) doc.documentElement.scrollLeft = 0;
@@ -300,10 +376,16 @@ const PreviewManager = (() => {
 
                 attachExternalLinkDelegation(doc);
 
-                // Check fullness as soon as iframe document parses
-                setTimeout(() => {
-                    checkPageFullness();
-                }, 100);
+                updatePageLayout();
+                const fitAfterFontsLoad = async () => {
+                    await doc.fonts?.ready;
+                    if (request === previewRequest && !isLiveExtractionActive) updatePageLayout();
+                };
+                if (doc.readyState === 'complete') {
+                    fitAfterFontsLoad();
+                } else {
+                    iframe.addEventListener('load', fitAfterFontsLoad, { once: true });
+                }
 
                 // Re-apply any pending highlight to newly rendered template
                 if (pendingHighlight) {
@@ -315,8 +397,6 @@ const PreviewManager = (() => {
                         }
                     }, 50);
                 }
-
-                updatePageCount(data);
             } catch (e) {
                 console.warn('Preview update failed:', e);
             }
@@ -330,28 +410,37 @@ const PreviewManager = (() => {
         }, 350);
 
         // Subscribe to store changes
-        ResumeStore.subscribe(() => updatePreview());
+        ResumeStore.subscribe(() => {
+            const previousTarget = targetPages;
+            syncPageTarget();
+            if (previousTarget !== targetPages) updatePageLayout();
+            updatePreview();
+        });
 
         // Zoom control
-        const applyZoom = () => {
+        function applyZoom() {
             if (!zoomSelect || !iframe) return;
             const wrapper = document.getElementById('preview-iframe-wrapper');
+            const { width, height } = paperSize();
+            const previewHeight = sheets?.offsetHeight || height;
             let scale = 1;
             
             if (zoomSelect.value === 'auto') {
                 const container = document.getElementById('preview-container');
                 const cw = container.clientWidth;
-                scale = Math.min(1.2, Math.max(0.3, (cw - 40) / 794));
+                scale = Math.min(1.2, Math.max(0.3, (cw - 40) / width));
             } else {
                 scale = parseFloat(zoomSelect.value);
             }
             
+            iframe.style.width = `${width}px`;
+            iframe.style.height = `${previewHeight}px`;
             iframe.style.transform = `scale(${scale})`;
             if (wrapper) {
-                wrapper.style.width = `calc(210mm * ${scale})`;
-                wrapper.style.minHeight = `calc(297mm * ${scale})`;
+                wrapper.style.width = `${width * scale}px`;
+                wrapper.style.height = `${previewHeight * scale}px`;
             }
-        };
+        }
 
         if (zoomSelect) {
             zoomSelect.addEventListener('change', applyZoom);
@@ -462,30 +551,26 @@ const PreviewManager = (() => {
         }
 
         function renderDocExperienceEntry(exp) {
-            const title = escapeDocHtml(exp.position || exp.title || '');
-            const company = escapeDocHtml(exp.company || '');
-            const loc = exp.location ? ` · ${escapeDocHtml(exp.location)}` : '';
-            const dateRange = `${exp.start_date || ''}${exp.start_date ? ' – ' : ''}${exp.is_current ? 'Present' : (exp.end_date || '')}`;
-            
-            let bulletsHtml = '';
-            if (Array.isArray(exp.achievements) && exp.achievements.length > 0) {
-                bulletsHtml = `<ul class="entry-list">${exp.achievements.map(a => `<li>${escapeDocHtml(a)}</li>`).join('')}</ul>`;
-            } else if (exp.description) {
-                bulletsHtml = `<div class="entry-description">${formatBulletsToHtml(exp.description)}</div>`;
-            }
+            const position = exp.position || exp.title;
+            const title = escapeDocHtml(position || exp.company || '');
+            const employer = position && exp.company ? `<span class="experience-employer">${escapeDocHtml(exp.company)}</span>` : '';
+            const details = [employer, escapeDocHtml(exp.location)].filter(Boolean).join(' · ');
+            const dateRange = [exp.start_date, exp.is_current ? 'Present' : exp.end_date].filter(Boolean).join(' – ');
+            const description = exp.description ? `<div class="entry-description">${formatBulletsToHtml(exp.description)}</div>` : '';
+            const highlights = Array.isArray(exp.achievements) ? exp.achievements.filter(Boolean) : [];
+            const bullets = highlights.length ? `<ul class="entry-list">${highlights.map(item => `<li>${escapeDocHtml(item)}</li>`).join('')}</ul>` : '';
             
             return `
                 <div class="entry">
                     <div class="entry-header">
                         <div class="entry-left">
                             <h3 class="entry-title">${title}</h3>
-                            <p class="entry-subtitle">${company}${loc}</p>
+                            ${details ? `<p class="entry-subtitle">${details}</p>` : ''}
                         </div>
-                        <div class="entry-right">
-                            <span class="entry-date">${dateRange}</span>
-                        </div>
+                        ${dateRange ? `<div class="entry-right"><span class="entry-date">${escapeDocHtml(dateRange)}</span></div>` : ''}
                     </div>
-                    ${bulletsHtml}
+                    ${description}
+                    ${bullets}
                 </div>
             `;
         }
@@ -671,14 +756,14 @@ const PreviewManager = (() => {
             const cObj = typeof cert === 'string' ? { name: cert } : (cert || {});
             const name = escapeDocHtml(cObj.name || cObj.title || '');
             const credUrl = formatExternalUrl(cObj.credential_url || cObj.url);
-            const cred = credUrl ? `<a href="${escapeDocHtml(credUrl)}" class="entry-link" target="_blank" rel="noopener noreferrer">Credential</a>` : '';
+            const cred = credUrl ? `<a href="${escapeDocHtml(credUrl)}" class="entry-link" target="_blank" rel="noopener noreferrer">View credential</a>` : '';
             const issuer = cObj.issuer ? `<p class="entry-subtitle">${escapeDocHtml(cObj.issuer)}</p>` : '';
-            const dateSpan = cObj.date ? `<div class="entry-right"><span class="entry-date">${escapeDocHtml(cObj.date)}</span></div>` : '';
+            const date = cObj.date ? `<span class="entry-date">${escapeDocHtml(cObj.date)}</span>` : '';
             return `
                 <div class="entry entry-compact">
                     <div class="entry-header">
-                        <div class="entry-left"><h3 class="entry-title">${name} ${cred}</h3>${issuer}</div>
-                        ${dateSpan}
+                        <div class="entry-left"><div class="credential-heading"><h3 class="entry-title">${name}</h3>${cred}</div>${issuer}</div>
+                        ${date ? `<div class="entry-right">${date}</div>` : ''}
                     </div>
                 </div>
             `;

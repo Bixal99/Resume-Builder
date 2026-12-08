@@ -74,6 +74,10 @@
             line-height: 1.3 !important;
         }
 
+        .credential-heading .entry-title {
+            display: inline;
+        }
+
         /* Skill Category Title Wrap & Alignment */
         .skill-category:has(.skill-tags) {
             display: flex !important;
@@ -253,10 +257,100 @@
             line-height: 1.3 !important;
         }
 
+        :is([data-section-type="experience"], .experience-section) .entry {
+            padding-left: 12px;
+            border-left: 2px solid var(--color-accent, #52657d);
+        }
+
+        @media screen {
+            html:has(> body.preview-paginated) {
+                overflow: hidden;
+            }
+            body.preview-paginated {
+                margin: 0 !important;
+                padding: 0 !important;
+                background: #eef0f4 !important;
+            }
+            .preview-sheets {
+                display: flex;
+                flex-direction: column;
+                gap: 18px;
+            }
+            .preview-sheets > .resume-page {
+                display: flow-root;
+                flex: none;
+                box-sizing: border-box;
+                height: auto !important;
+                margin: 0 auto !important;
+                overflow: visible !important;
+            }
+            :is([data-section-type="experience"], .experience-section) .entry {
+                margin: 0 0 10px;
+                padding-block: 3px;
+                padding-right: 0;
+            }
+            :is([data-section-type="experience"], .experience-section) .entry-description {
+                margin-top: 5px;
+            }
+            :is([data-section-type="experience"], .experience-section) .entry-description p {
+                margin: 0 0 3px;
+            }
+            .experience-employer {
+                font-weight: 600;
+            }
+            :is([data-section-type="certifications"], .certifications-section) .entry {
+                margin: 0;
+                padding: 5px 0;
+            }
+            :is([data-section-type="certifications"], .certifications-section) .entry + .entry {
+                border-top: 1px solid #e5e7eb;
+            }
+            :is([data-section-type="experience"], [data-section-type="certifications"],
+                .experience-section, .certifications-section) .entry-header {
+                display: flex;
+                align-items: flex-start;
+                flex-wrap: wrap;
+                gap: 4px 12px;
+            }
+            :is([data-section-type="experience"], [data-section-type="certifications"],
+                .experience-section, .certifications-section) .entry-left {
+                flex: 1 1 13em;
+                min-width: 0;
+                overflow-wrap: anywhere;
+            }
+            :is([data-section-type="experience"], [data-section-type="certifications"],
+                .experience-section, .certifications-section) .entry-date {
+                color: var(--color-text-secondary, #475569);
+                font-style: normal;
+                font-variant-numeric: tabular-nums;
+            }
+            :is([data-section-type="experience"], [data-section-type="certifications"],
+                .experience-section, .certifications-section) .entry-title {
+                font-weight: 700;
+            }
+            :is([data-section-type="experience"], .experience-section) .entry-date {
+                display: inline-block;
+                padding: 2px 6px;
+                border-radius: 4px;
+                background: var(--color-tag-bg, #f4f6f9);
+            }
+            .credential-heading {
+                display: flex;
+                align-items: baseline;
+                flex-wrap: wrap;
+                gap: 4px 10px;
+            }
+            :is([data-section-type="certifications"], .certifications-section) .entry-link {
+                color: var(--color-text-secondary, #475569) !important;
+                margin: 0;
+                white-space: nowrap;
+            }
+        }
+
         /* PDF Export & Print Fixes */
         @page {
             size: {{ page_size or 'A4' }};
-            margin: 0;
+            margin: 8mm 0;
         }
         @media print {
             html, body {
@@ -264,19 +358,27 @@
                 padding: 0 !important;
                 background: #ffffff !important;
                 height: auto !important;
+                overflow: visible !important;
                 -webkit-print-color-adjust: exact !important;
                 print-color-adjust: exact !important;
             }
             .resume-page {
                 margin: 0 auto !important;
+                padding-top: 0 !important;
+                padding-bottom: 0 !important;
                 box-shadow: none !important;
                 border: none !important;
                 min-height: unset !important;
                 height: auto !important;
-                page-break-after: avoid !important;
-                break-after: avoid !important;
+                overflow: visible !important;
             }
-            .resume-section {
+            .section-title {
+                page-break-after: avoid;
+                break-after: avoid;
+            }
+            .resume-header,
+            .entry,
+            .skill-category {
                 page-break-inside: avoid;
                 break-inside: avoid;
             }

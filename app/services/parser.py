@@ -269,7 +269,7 @@ def _get_system_and_user_prompts(text: str):
         "photo": None, "first_name": "", "last_name": "", "professional_title": "", "email": "", "phone": "",
         "address": "", "linkedin": "", "github": "", "portfolio": "", "website": "", "nationality": "", "summary": "",
         "education": [{"degree": "", "field_of_study": "", "institution": "", "location": "", "start_date": "", "end_date": "", "is_current": False, "grade": ""}],
-        "experience": [{"company": "", "position": "", "location": "", "start_date": "", "end_date": "", "is_current": False, "achievements": [""]}],
+        "experience": [{"company": "", "position": "", "location": "", "start_date": "", "end_date": "", "is_current": False, "description": "", "achievements": [""]}],
         "projects": [{"title": "", "date": "", "description": "", "technologies": [""], "github_url": "", "live_url": "", "highlights": [""]}],
         "skills": [{"name": "", "category": "Technical Skills", "proficiency": 5}],
         "languages": [{"name": "", "fluency": ""}],
@@ -294,9 +294,11 @@ CRITICAL PARSING RULES:
    - 'location': City, State/Country or "Remote" (or empty string).
    - 'start_date' and 'end_date': Dates as listed (e.g. "Jan 2022", "2024", or "Present").
    - 'is_current': True if currently employed or "Present".
-   - 'achievements': Array of STAR bullet points or responsibilities.
+   - 'description': Any prose underneath the role, with wrapped lines joined into complete sentences.
+   - 'achievements': One item for each original bullet, with wrapped lines joined to that bullet.
+   Treat a right-aligned or standalone date range as metadata for its role header. Never use a description fragment as a job title or employer.
    CRITICAL: If the resume contains ANY work experience or internships, ALWAYS extract every entry into 'experience'. If the resume does NOT contain any work experience (e.g. student/fresh graduate with only projects and education), leave "experience" as an empty array [].
-3. VOLUNTEER/EXTRACURRICULAR: Any role like "President", "Club Lead", or student organizations must go into "volunteer".
+3. VOLUNTEER/EXTRACURRICULAR: Put explicitly volunteer roles and student club activities in "volunteer". Keep paid roles in "experience".
 4. EMPTY SECTIONS: If a section doesn't exist, leave its array empty []. NEVER output "None", "N/A", or dummy data.
 5. SKILLS & CATEGORIES (CRITICAL):
    Do NOT merge all skills into one category!
@@ -658,11 +660,16 @@ def split_degree_and_field(degree: str, field_of_study: str):
     return normalize_degree_name(degree), field
 
 
+EXPERIENCE_HEADER_PATTERN = (
+    r'(?:WORK\s+EXPERIENCE|PROFESSIONAL\s+EXPERIENCE|RELEVANT\s+EXPERIENCE|EXPERIENCE|'
+    r'EMPLOYMENT(?:\s+HISTORY)?|WORK\s+HISTORY|CAREER\s+HISTORY|INTERNSHIPS)'
+)
+
 KNOWN_SECTION_HEADERS = [
     r'PROFESSIONAL\s+SUMMARY', r'SUMMARY', r'PROFILE', r'OBJECTIVE',
     r'EDUCATION', r'ACADEMIC\s+BACKGROUND',
     r'KEY\s+PROJECTS', r'PROJECTS', r'PERSONAL\s+PROJECTS',
-    r'WORK\s+EXPERIENCE', r'PROFESSIONAL\s+EXPERIENCE', r'EXPERIENCE', r'EMPLOYMENT',
+    EXPERIENCE_HEADER_PATTERN,
     r'TECHNICAL\s+SKILLS', r'CORE\s+COMPETENCIES', r'SKILLS',
     r'CERTIFICATIONS', r'CERTIFICATES', r'LICENSES(?:\s*&\s*CERTIFICATIONS)?',
     r'AWARDS(?:\s*&\s*HONORS)?', r'HONORS(?:\s*&\s*AWARDS)?', r'ACHIEVEMENTS', r'KEY\s+ACHIEVEMENTS', r'AWARDS\s*&\s*ACHIEVEMENTS', r'ACCOMPLISHMENTS',
@@ -695,113 +702,170 @@ def extract_section_raw(text: str, header_regex: str) -> str:
     return match.group(1).strip() if match else ""
 
 
-DATE_RANGE_PATTERN = r'((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d{4}|\d{4})\s*[-–—to]+\s*((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d{4}|\d{4}|Present|Current)'
+EXPERIENCE_DATE = r'(?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+|\d{1,2}/)?(?:19|20)\d{2}'
+EXPERIENCE_DATE_RANGE = re.compile(
+    rf'(?<!\w)({EXPERIENCE_DATE})\s*(?:[-–—]|\bto\b)\s*'
+    rf'({EXPERIENCE_DATE}|Present|Current|Now|Ongoing)(?!\w)',
+    re.IGNORECASE,
+)
+EXPERIENCE_BULLET = re.compile(r'^(?:[•●▪◦‣·∙\uf0b7]\s*|[-*–]\s+|\d+[.)]\s+)')
+EXPERIENCE_ROLE = re.compile(
+    r'\b(?:engineer|developer|intern|trainee|manager|lead|analyst|designer|architect|'
+    r'consultant|associate|specialist|officer|assistant|support|technician|coordinator|'
+    r'president|director|owner|founder|administrator|professor|teacher|nurse|'
+    r'editor|researcher|strategist|representative|accountant|contractor|freelancer|cashier)\b',
+    re.IGNORECASE,
+)
+EXPERIENCE_HEADER_SEPARATOR = re.compile(r'\s*[|·•]\s*|\s+[-–—]\s+|\s+at\s+', re.IGNORECASE)
+
+
+def _looks_like_experience_header(line: str) -> bool:
+    return bool(
+        line and len(line.split()) <= 12 and not re.search(r'[.!?]$', line)
+        and not re.match(r'^(?:worked|built|led|supported|managed|developed|provided|'
+                         r'implemented|helped|improved|designed|assisted|gained|'
+                         r'collaborated|responsible)\b', line, re.IGNORECASE)
+    )
+
+
+def _looks_like_experience_role(line: str) -> bool:
+    return _looks_like_experience_header(line) and line[0].isupper() and bool(EXPERIENCE_ROLE.search(line))
 
 
 def parse_raw_experience(raw_text: str) -> list[dict]:
-    """
-    Parses work experience directly from document raw text when LLM omits or drops the section.
-    If no work experience section exists (e.g. student/new-grad resume), returns empty list [].
-    """
-    body = extract_section_raw(
-        raw_text,
-        r'WORK\s+EXPERIENCE|PROFESSIONAL\s+EXPERIENCE|EXPERIENCE|EMPLOYMENT(?:\s+HISTORY)?|WORK\s+HISTORY|INTERNSHIPS|RELEVANT\s+EXPERIENCE|CAREER\s+HISTORY'
-    )
-    if not body:
-        return []
-
-    lines = [line.rstrip() for line in body.split('\n') if line.strip()]
-    if not lines:
-        return []
-
+    """Recover work entries when PDF extraction separates headers, dates and body text."""
+    body = extract_section_raw(raw_text, EXPERIENCE_HEADER_PATTERN)
+    lines = [line.strip() for line in body.splitlines() if line.strip()]
     experiences = []
-    current_exp = None
+    current = None
+    pending_dates = {}
 
-    for line in lines:
-        line_clean = line.strip()
-        if re.match(r'^(?:WORK\s+EXPERIENCE|PROFESSIONAL\s+EXPERIENCE|EMPLOYMENT|INTERNSHIPS|WORK\s+HISTORY)$', line_clean, re.IGNORECASE):
+    for index, line in enumerate(lines):
+        bullet = EXPERIENCE_BULLET.match(line)
+        if bullet:
+            if current:
+                current["achievements"].append(line[bullet.end():].strip())
             continue
 
-        is_bullet = bool(re.match(r'^[•\-\*·\d\.\)]\s+', line_clean))
-        clean_text = re.sub(r'^[•\-\*·\d\.\)]\s*', '', line_clean).strip()
-        date_match = re.search(DATE_RANGE_PATTERN, line_clean, re.IGNORECASE)
-
-        if not is_bullet and date_match:
-            if current_exp and (current_exp.get('position') or current_exp.get('company')):
-                experiences.append(current_exp)
-
-            start_d = date_match.group(1).strip()
-            end_d = date_match.group(2).strip()
-            is_curr = bool(re.search(r'Present|Current', end_d, re.IGNORECASE))
-
-            prefix = line_clean[:date_match.start()].strip()
-            suffix = line_clean[date_match.end():].strip()
-            rem = f"{prefix} {suffix}".strip()
-            rem = re.sub(r'\s*[\(\[\|·,]\s*$', '', rem).strip()
-            rem = re.sub(r'^\s*[\)\]\|·,]\s*', '', rem).strip()
-
-            position = ""
-            company = ""
-            location = ""
-
-            loc_m = re.search(r'[·|]\s*([A-Za-z\s]+(?:,\s*[A-Za-z]{2,})?|Remote)$', rem, re.IGNORECASE)
-            if loc_m:
-                location = loc_m.group(1).strip()
-                rem = rem[:loc_m.start()].strip()
-
-            parts = [p.strip() for p in re.split(r'\s*[-–—|@]\s*|\s+at\s+', rem) if p.strip()]
-            if len(parts) >= 2:
-                p1, p2 = parts[0], parts[1]
-                pos_keywords = ['engineer', 'developer', 'intern', 'manager', 'lead', 'analyst', 'designer', 'architect', 'consultant', 'associate', 'specialist', 'officer', 'assistant']
-                if any(k in p1.lower() for k in pos_keywords):
-                    position = p1
-                    company = p2
-                else:
-                    company = p1
-                    position = p2
-                if len(parts) > 2 and not location:
-                    location = parts[2]
-            elif len(parts) == 1:
-                position = parts[0]
-                company = ""
-
-            current_exp = {
-                "id": f"exp_{uuid.uuid4().hex[:8]}",
-                "position": position,
-                "company": company,
-                "location": location,
-                "start_date": start_d,
-                "end_date": "Present" if is_curr else end_d,
-                "is_current": is_curr,
-                "achievements": []
-            }
-        elif is_bullet:
-            if current_exp:
-                current_exp["achievements"].append(clean_text)
+        date = EXPERIENCE_DATE_RANGE.search(line)
+        dates = {}
+        heading = line
+        if date:
+            heading = (line[:date.start()] + " " + line[date.end():]).strip(" \t|·•,()[]–—-")
+            if not heading or _looks_like_experience_header(heading):
+                end = date[2].strip()
+                is_current = end.lower() in ("present", "current", "now", "ongoing")
+                dates = {"start_date": date[1].strip(), "end_date": "Present" if is_current else end,
+                         "is_current": is_current}
             else:
-                current_exp = {
-                    "id": f"exp_{uuid.uuid4().hex[:8]}",
-                    "position": "Professional Role",
-                    "company": "",
-                    "location": "",
-                    "start_date": "",
-                    "end_date": "",
-                    "is_current": False,
-                    "achievements": [clean_text]
-                }
-        else:
-            if current_exp and not current_exp["achievements"]:
-                if not current_exp["company"]:
-                    current_exp["company"] = line_clean
-                elif not current_exp["position"]:
-                    current_exp["position"] = line_clean
-            elif current_exp and current_exp["achievements"]:
-                current_exp["achievements"].append(clean_text)
+                heading = line
+        if dates and not heading:
+            if current and not current["start_date"]:
+                current.update(dates)
+            else:
+                pending_dates = dates
+            continue
 
-    if current_exp and (current_exp.get('position') or current_exp.get('company') or current_exp.get('achievements')):
-        experiences.append(current_exp)
+        parts = EXPERIENCE_HEADER_SEPARATOR.split(heading, maxsplit=2)
+        first_part_is_role = _looks_like_experience_role(parts[0])
+        second_part_is_role = len(parts) > 1 and _looks_like_experience_role(parts[1])
+        heading_like = _looks_like_experience_header(heading)
+        taking_company = (
+            current and current["position"] and not current["company"] and
+            not current["description"] and not current["achievements"] and not first_part_is_role
+            and not second_part_is_role and heading_like
+        )
+        if taking_company:
+            current["company"] = parts[0]
+            current["location"] = " · ".join(parts[1:])
+            current.update(dates)
+            continue
 
+        if first_part_is_role or second_part_is_role or (heading_like and (dates or pending_dates or not current)):
+            next_line = lines[index + 1] if index + 1 < len(lines) else ""
+            employer_first = (
+                len(parts) == 1 and not first_part_is_role and
+                _looks_like_experience_role(next_line)
+            )
+            if current and not current["position"] and first_part_is_role and len(parts) == 1:
+                current["position"] = parts[0]
+                current.update(dates)
+                continue
+            current = {
+                "position": "" if employer_first else parts[0],
+                "company": parts[0] if employer_first else "",
+                "location": "",
+                "description": "",
+                "achievements": [],
+                "start_date": "",
+                "end_date": "",
+                "is_current": False,
+                **pending_dates, **dates,
+            }
+            pending_dates = {}
+            if len(parts) > 1:
+                if second_part_is_role and not first_part_is_role:
+                    current["company"], current["position"] = parts[:2]
+                else:
+                    current["company"] = parts[1]
+                if len(parts) > 2:
+                    current["location"] = parts[2]
+            experiences.append(current)
+        elif current:
+            if current["achievements"]:
+                current["achievements"][-1] = (current["achievements"][-1] + " " + line).strip()
+            else:
+                current["description"] = " ".join(filter(None, (current["description"], line)))
+
+    for entry in experiences:
+        entry["id"] = f"exp_{uuid.uuid4().hex[:8]}"
+        entry["achievements"] = list(filter(None, entry["achievements"]))
     return experiences
+
+
+def _reconcile_experience(model_entries: list[dict], source_entries: list[dict]) -> list[dict]:
+    """Use visible headers and body text to correct AI fields without dropping other roles."""
+    if not model_entries:
+        return source_entries
+
+    def normalized(value):
+        return " ".join(re.findall(r"\w+", str(value or "").casefold()))
+
+    remaining = list(model_entries)
+    result = []
+    for source in source_entries:
+        position = normalized(source["position"])
+        start = normalized(source["start_date"])
+        end = normalized(source["end_date"])
+        company = normalized(source["company"])
+        matches = [entry for entry in remaining if position and normalized(entry.get("position")) == position]
+        if company and matches:
+            matches = [entry for entry in matches if normalized(entry.get("company")) in (company, "")]
+        if start and end:
+            dated = [entry for entry in (matches or remaining)
+                     if normalized(entry.get("start_date")) == start and normalized(entry.get("end_date")) == end]
+            if dated:
+                matches = dated
+
+        if len(matches) == 1:
+            match = matches[0]
+            remaining.remove(match)
+            merged = {**match, **{key: value for key, value in source.items() if value and key != "id"}}
+            if source["end_date"]:
+                merged["is_current"] = source["is_current"]
+            result.append(merged)
+        elif position and (source["company"] or start):
+            result.append(source)
+
+    source_body = normalized(" ".join(
+        " ".join([entry["description"], *entry["achievements"]]) for entry in source_entries
+    ))
+    for entry in remaining:
+        position = normalized(entry.get("position"))
+        if position and f" {position} " in f" {source_body} " and not _looks_like_experience_role(entry["position"]):
+            continue
+        result.append(entry)
+    return result or model_entries
 
 
 
@@ -1518,7 +1582,6 @@ def parse_resume_deterministic(text: str, photo: Optional[str] = None, detected_
                 "proficiency": 5
             })
 
-    experience = parse_raw_experience(text)
     education = parse_raw_education(text)
     projects = parse_raw_projects(text)
     certifications = parse_raw_certifications(text)
@@ -1536,7 +1599,6 @@ def parse_resume_deterministic(text: str, photo: Optional[str] = None, detected_
         **contact,
         "summary": summary,
         "skills": skills,
-        "experience": experience,
         "education": education,
         "projects": projects,
         "certifications": certifications,
@@ -1673,9 +1735,13 @@ def post_process_json(parsed_json, raw_text: str = None):
                 edu["degree"] = new_d
                 edu["field_of_study"] = new_f
 
-    # 4. Purge "None" from experience, assign IDs, and move President/Club roles to volunteer
-    exp_list = parsed_json.get("experience")
-    if isinstance(exp_list, list) and len(exp_list) > 0:
+    # 4. Reconcile work headers and body text against the original document.
+    model_experience = parsed_json.get("experience")
+    exp_list = _reconcile_experience(
+        model_experience if isinstance(model_experience, list) else [],
+        parse_raw_experience(raw_text) if raw_text else [],
+    )
+    if exp_list:
         real_exp = []
         if "volunteer" not in parsed_json or not isinstance(parsed_json["volunteer"], list):
             parsed_json["volunteer"] = []
@@ -1684,13 +1750,13 @@ def post_process_json(parsed_json, raw_text: str = None):
             if not isinstance(exp, dict):
                 continue
                 
-            title = str(exp.get("position", "")).lower()
-            company = str(exp.get("company", "")).lower()
+            title = str(exp.get("position") or "").lower()
+            company = str(exp.get("company") or "").lower()
             
             if title in ("none", "", "n/a", "null") and company in ("none", "", "n/a", "null"):
                 continue
                 
-            if "president" in title or "club" in company or "society" in company or "volunteer" in title or "lounge" in company:
+            if re.search(r'\bvolunteer\b', title) or re.search(r'\bstudent\s+(?:club|society)\b', company):
                 parsed_json["volunteer"].append({
                     "id": f"vol_{uuid.uuid4().hex[:8]}",
                     "organization": exp.get("company", ""),
@@ -1707,15 +1773,7 @@ def post_process_json(parsed_json, raw_text: str = None):
                 real_exp.append(exp)
         parsed_json["experience"] = real_exp
     else:
-        # If experience was empty/missing, check raw document text fallback
-        if raw_text:
-            fallback_exp = parse_raw_experience(raw_text)
-            if fallback_exp:
-                parsed_json["experience"] = fallback_exp
-            else:
-                parsed_json["experience"] = []
-        else:
-            parsed_json["experience"] = []
+        parsed_json["experience"] = []
 
     # 5. Clean & standardize CERTIFICATIONS (with date filtering & raw_text merge)
     certs = parsed_json.get("certifications")
@@ -2641,7 +2699,8 @@ def stream_parse_resume_with_llm(text: str, photo: Optional[str] = None, detecte
                                     item_key = (cleaned_item.get('title') or '').strip().lower()
                                     item_title = cleaned_item.get('title') or 'Project'
                                 elif section == 'experience':
-                                    item_key = f"{cleaned_item.get('company', '')}_{cleaned_item.get('position', '')}".strip().lower()
+                                    item_key = tuple(str(cleaned_item.get(field) or '').strip().casefold()
+                                                     for field in ('company', 'position', 'start_date', 'end_date'))
                                     item_title = f"{cleaned_item.get('position', '')} at {cleaned_item.get('company', '')}".strip(' at') or 'Experience'
                                 elif section == 'education':
                                     item_key = f"{cleaned_item.get('institution', '')}_{cleaned_item.get('degree', '')}".strip().lower()

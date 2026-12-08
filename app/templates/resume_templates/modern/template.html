@@ -82,27 +82,7 @@
     <h2 class="section-title">Work Experience</h2>
     <div class="section-content">
         {% for exp in resume.experience %}
-        <div class="entry">
-            <div class="entry-header">
-                <div class="entry-left">
-                    <h3 class="entry-title">{{ exp.position }}</h3>
-                    <p class="entry-subtitle">{{ exp.company }}{% if exp.location %} · {{ exp.location }}{% endif %}</p>
-                </div>
-                <div class="entry-right">
-                    <span class="entry-date">{{ exp.start_date or '' }}{% if exp.start_date %} – {% endif %}{% if exp.is_current %}Present{% else %}{{ exp.end_date or '' }}{% endif %}</span>
-                </div>
-            </div>
-            {% if exp.description %}
-            <div class="entry-description">{{ exp.description | parse_bullets }}</div>
-            {% endif %}
-            {% if exp.achievements %}
-            <ul class="entry-list">
-                {% for achievement in exp.achievements %}
-                <li>{{ achievement }}</li>
-                {% endfor %}
-            </ul>
-            {% endif %}
-        </div>
+        {% include "experience_entry.html" %}
         {% endfor %}
     </div>
 </section>
@@ -222,21 +202,7 @@
     <h2 class="section-title">Certifications</h2>
     <div class="section-content">
         {% for cert in resume.certifications %}
-        <div class="entry entry-compact">
-            <div class="entry-header">
-                <div class="entry-left">
-                    <h3 class="entry-title">
-                        {{ cert.name }}
-                        {% set cert_url = cert.credential_url or cert.url %}
-                        {% if cert_url and (cert_url | format_url) %}<a href="{{ cert_url | format_url }}" class="entry-link" target="_blank" rel="noopener noreferrer">Credential</a>{% endif %}
-                    </h3>
-                    {% if cert.issuer %}<p class="entry-subtitle">{{ cert.issuer }}</p>{% endif %}
-                </div>
-                <div class="entry-right">
-                    {% if cert.date %}<span class="entry-date">{{ cert.date }}</span>{% endif %}
-                </div>
-            </div>
-        </div>
+        {% include "certification_entry.html" %}
         {% endfor %}
     </div>
 </section>

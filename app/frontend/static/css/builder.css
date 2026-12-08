@@ -451,11 +451,11 @@
 
 .preview-iframe-wrapper {
     position: relative;
-    /* Dimensions are set dynamically by JS for Auto-Fit */
+    flex: 0 0 auto;
     width: 210mm;
-    min-height: 297mm;
-    overflow-x: hidden;
-    transition: width 0.2s ease, min-height 0.2s ease;
+    height: 297mm;
+    overflow: hidden;
+    transition: width 0.2s ease;
 }
 
 .preview-iframe {
@@ -463,7 +463,7 @@
     top: 0;
     left: 0;
     width: 210mm;
-    min-height: 297mm;
+    height: 297mm;
     background: white;
     border: none;
     box-shadow: var(--shadow-xl);

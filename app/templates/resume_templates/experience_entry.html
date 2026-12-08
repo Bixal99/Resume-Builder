@@ -1,0 +1,26 @@
+{% set end_date = 'Present' if exp.is_current else exp.end_date %}
+<div class="entry">
+    <div class="entry-header">
+        <div class="entry-left">
+            <h3 class="entry-title">{{ exp.position or exp.company or '' }}</h3>
+            {% if (exp.position and exp.company) or exp.location %}
+            <p class="entry-subtitle">{% if exp.position and exp.company %}<span class="experience-employer">{{ exp.company }}</span>{% if exp.location %} · {% endif %}{% endif %}{{ exp.location or '' }}</p>
+            {% endif %}
+        </div>
+        {% if exp.start_date or end_date %}
+        <div class="entry-right">
+            <span class="entry-date">{{ exp.start_date or '' }}{% if exp.start_date and end_date %} – {% endif %}{{ end_date or '' }}</span>
+        </div>
+        {% endif %}
+    </div>
+    {% if exp.description %}
+    <div class="entry-description">{{ exp.description | parse_bullets }}</div>
+    {% endif %}
+    {% if exp.achievements %}
+    <ul class="entry-list">
+        {% for achievement in exp.achievements %}
+        <li>{{ achievement }}</li>
+        {% endfor %}
+    </ul>
+    {% endif %}
+</div>
